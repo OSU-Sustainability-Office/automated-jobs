@@ -27,8 +27,11 @@ let browser = "";
 async function loginToSolarEdge() {
   console.log("Logging into SolarEdge...");
 
+  // Not networkidle0: since 2026-12 the login page fires logout/SLO requests
+  // that can hang for a minute or more, so the network never goes idle even
+  // though the page is usable. Wait for the DOM, then for the elements we need.
   await page.goto(process.env.SOLAREDGE_LOGINPAGE, {
-    waitUntil: "networkidle0",
+    waitUntil: "domcontentloaded",
   });
   await page.setExtraHTTPHeaders({ "Accept-Language": "en-US,en;q=0.9" });
   await page.setUserAgent(
@@ -55,11 +58,15 @@ async function loginToSolarEdge() {
 
   while (attempt < maxAttempts) {
     try {
-      await page.locator(LOGIN_BUTTON).click();
-      await page.waitForNavigation({
-        waitUntil: "networkidle0",
-        timeout: TIMEOUT_BUFFER,
-      });
+      // Start waiting before clicking, or a fast redirect can finish before
+      // the wait begins and the wait then times out on a navigation it missed.
+      await Promise.all([
+        page.waitForNavigation({
+          waitUntil: "domcontentloaded",
+          timeout: TIMEOUT_BUFFER,
+        }),
+        page.locator(LOGIN_BUTTON).click(),
+      ]);
       console.log("Login Button Clicked!");
       loggedIn = true;
       break;
@@ -76,6 +83,15 @@ async function loginToSolarEdge() {
   if (!loggedIn) {
     throw new Error(`Failed to log into SolarEdge after ${maxAttempts} attempts`);
   }
+
+  // The click lands on /mfe/auth/callback?code=..., which exchanges the code
+  // for a session and then redirects into the app on its own. Leaving before
+  // that finishes means no session: the site list bounces back to the login
+  // page (APIs return 401) and the [data-id] wait times out.
+  await page.waitForFunction(
+    () => !window.location.pathname.startsWith("/mfe/auth"),
+    { timeout: TIMEOUT_BUFFER },
+  );
 
   console.log("Logged in!");
 }
@@ -150,9 +166,19 @@ async function getMeterData(meter) {
       (el) => el.innerText.trim(),
     );
 
-    // Read yesterday's finalized energy yield in kWh
+    // Read yesterday's finalized energy yield in kWh. Rows render before the
+    // measurements request fills their energy cells, so wait for content.
+    const energyYesterdaySelector = `${rowSelector} [data-field="energyYesterday"]`;
+    await page.waitForFunction(
+      (selector) => {
+        const cell = document.querySelector(selector);
+        return Boolean(cell && cell.innerText.trim() !== "");
+      },
+      {},
+      energyYesterdaySelector,
+    );
     const energyYesterdayText = await page.$eval(
-      `${rowSelector} [data-field="energyYesterday"]`,
+      energyYesterdaySelector,
       (el) => el.innerText.trim(),
     );
 
@@ -185,7 +211,7 @@ async function getMeterData(meter) {
     // A missing row / failed read shouldn't sink the batch. Log and move on so
     // the remaining meters still upload (matches the sibling scrapers).
     console.log(
-      `Data for meter ${meter.meterName} (siteId ${meter.siteId}) not found.`,
+      `Data for meter ${meter.meterName} (siteId ${meter.siteId}) not found: ${error.message}`,
     );
     console.log("Moving on to next meter (if applicable)");
     return null;
@@ -245,7 +271,8 @@ async function uploadMeterData(meterData) {
     await loginToSolarEdge();
 
     // Navigate to site list — both meters are visible in one table
-    await page.goto(SITE_LIST_URL, { waitUntil: "networkidle0" });
+    // Readiness is checked by the per-site row and cell waits in getMeterData.
+    await page.goto(SITE_LIST_URL, { waitUntil: "domcontentloaded" });
     console.log("Navigated to site list");
 
     // Wait for DataGrid rows to load
