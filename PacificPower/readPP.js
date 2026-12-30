@@ -50,6 +50,14 @@ const ACCOUNT = (
   process.argv.find((arg) => arg.startsWith("--account=")) || ""
 ).split("=")[1];
 
+// DEBUG: include --debug-logs flag for verbose per-meter and per-row logs
+const DEBUG_LOGS = process.argv.includes("--debug-logs");
+const debugLog = (...args) => {
+  if (DEBUG_LOGS) {
+    console.log(...args);
+  }
+};
+
 /**
  * Reads a Pacific Power credential, preferring the account-scoped variable
  * (PP_CASCADES_USERNAME) and falling back to the bare one (PP_USERNAME). The
@@ -175,10 +183,10 @@ class DateUtils {
    */
   static isMatchingDate(date, actualDate) {
     if (date !== actualDate) {
-      console.log(
+      debugLog(
         "Actual date and date on pacific power site are out of sync.",
       );
-      console.log(`Pacific Power Data: ${actualDate}, Actual Date: ${date}`);
+      debugLog(`Pacific Power Data: ${actualDate}, Actual Date: ${date}`);
     }
     return date === actualDate;
   }
@@ -201,7 +209,7 @@ class ValidationUtils {
         String(o.time_seconds) === String(timeSeconds),
     );
     if (meterInDatabase) {
-      console.log(
+      debugLog(
         "Data for this day already exists in SQL database. Skipping...",
       );
     }
@@ -220,7 +228,7 @@ class ValidationUtils {
         String(o.time_seconds) === String(timeSeconds),
     );
     if (meterInQueue) {
-      console.log(
+      debugLog(
         "Data for this day already exists in upload queue. Skipping...",
       );
     }
@@ -404,7 +412,7 @@ class MeterProcessor {
     );
 
     if (!meter) {
-      console.log(
+      debugLog(
         `Meter ${meterData.pp_meter_id} is not in the exclusion list: NEW METER`,
       );
       // Only push unique meter IDs to exclusion / inclusion lists (to avoid duplicate logs)
@@ -416,21 +424,21 @@ class MeterProcessor {
 
     switch (meter.status) {
       case "exclude":
-        console.log(`Meter ${meterData.pp_meter_id} is excluded from db`);
+        debugLog(`Meter ${meterData.pp_meter_id} is excluded from db`);
         // only push unique meter IDs to exclusion / inclusion lists (to avoid duplicate logs)
         if (!this.ppMetersExclude.includes(meterData.pp_meter_id)) {
           this.ppMetersExclude.push(meterData.pp_meter_id);
         }
         break;
       case "include":
-        console.log(`Meter ${meterData.pp_meter_id} is included in db`);
+        debugLog(`Meter ${meterData.pp_meter_id} is included in db`);
         if (!this.ppMetersInclude.includes(meterData.pp_meter_id)) {
           // only push unique meter IDs to exclusion / inclusion lists (to avoid duplicate logs)
           this.ppMetersInclude.push(meterData.pp_meter_id);
         }
         break;
       case "new":
-        console.log(
+        debugLog(
           `Meter ${meterData.pp_meter_id} status needs updating, include in db for now.`,
         );
         // only push unique meter IDs to exclusion / inclusion lists (to avoid duplicate logs)
@@ -439,7 +447,7 @@ class MeterProcessor {
         }
         break;
       default:
-        console.log(`Meter ${meterData.pp_meter_id} unrecognized status`);
+        debugLog(`Meter ${meterData.pp_meter_id} unrecognized status`);
     }
 
     // Add meter to upload queue if it's not excluded
@@ -448,7 +456,7 @@ class MeterProcessor {
       (this.ppMetersInclude.includes(meterData.pp_meter_id) ||
         this.ppMetersExcludeNotFound.includes(meterData.pp_meter_id))
     ) {
-      console.log("Valid data found for this day found; queuing upload.");
+      debugLog("Valid data found for this day found; queuing upload.");
       this.ppArray.push(meterData);
     }
   }
@@ -458,7 +466,7 @@ class MeterProcessor {
       this.compareMeterAgainstExclusionList(meterData, exclusionList);
     } else {
       this.ppArray.push(meterData);
-      console.log("Valid data found for this day found; queuing upload.");
+      debugLog("Valid data found for this day found; queuing upload.");
     }
   }
 
@@ -830,12 +838,12 @@ class PacificPowerScraper {
           },
         );
 
-        console.log("Monthly Top Found");
+        debugLog("Monthly Top Found");
 
         // Early throw for odd timeframeIterator values (otherwise the meter might try to read yearly etc data
         // from monthly meters)
         if (this.counters.timeframeIterator % 2 === 1) {
-          console.log(
+          debugLog(
             "throwing for odd timeframeIterator, not reading this value although it is valid",
           );
           throw "odd timeframeIterator";
@@ -923,7 +931,7 @@ class PacificPowerScraper {
       hidden: true,
     });
     await this.page.click(SELECTORS.METER_MENU);
-    console.log("Meter Menu Opened");
+    debugLog("Meter Menu Opened");
 
     await this.page.waitForSelector(SELECTORS.LOADING_BACKDROP_TRANSPARENT);
     await this.page
@@ -933,7 +941,7 @@ class PacificPowerScraper {
           this.meterNavigation.meterSelectorNum.toString(),
       )
       .click();
-    console.log("New Meter Opened");
+    debugLog("New Meter Opened");
   }
 
   /**
@@ -988,7 +996,7 @@ class PacificPowerScraper {
     const ppMeterFull = await ppMeterElement.evaluate((el) => el.textContent);
 
     const ppMeterFullTrim = ppMeterFull.trim();
-    console.log("PP Full Meter: " + ppMeterFullTrim);
+    debugLog("PP Full Meter: " + ppMeterFullTrim);
 
     const match = ppMeterFullTrim.match(METER_ID_PATTERN);
     if (!match) {
@@ -1065,8 +1073,8 @@ class PacificPowerScraper {
       this.counters.meterErrorCount < CONFIG.MAX_ATTEMPTS
     ) {
       try {
-        console.log("\n");
-        console.log(
+        debugLog("\n");
+        debugLog(
           "Fetching data for Meter Selector #" +
             this.meterNavigation.meterSelectorNum.toString(),
         );
@@ -1091,7 +1099,7 @@ class PacificPowerScraper {
 
         // Get Pacific Power Meter ID
         this.meterNavigation.ppMeterId = await this.getMeterIdFromMeterMenu();
-        console.log(
+        debugLog(
           "PP Meter ID: " + this.meterNavigation.ppMeterId.toString(),
         );
 
@@ -1127,18 +1135,18 @@ class PacificPowerScraper {
           rowDays,
         );
 
-        console.log("Monthly Data Top Row Found, getting table top row value");
+        debugLog("Monthly Data Top Row Found, getting table top row value");
         const positionUsage = "Usage(kwh)";
         const positionEst = "Est. Rounded";
 
         if (monthlyTopText.includes(positionEst)) {
-          console.log("Data is not yearly. Data is probably monthly.");
-          console.log("========================");
-          console.log(monthlyTopText);
+          debugLog("Data is not yearly. Data is probably monthly.");
+          debugLog("========================");
+          debugLog(monthlyTopText);
         } else {
-          console.log("Year Check Found, skipping to next meter");
-          console.log("========================");
-          console.log(monthlyTopText);
+          debugLog("Year Check Found, skipping to next meter");
+          debugLog("========================");
+          debugLog(monthlyTopText);
 
           // "'Yearly Meter type' Valid Data detected scenario" exit path here, reset flags
           this.meterProcessor.yearlyArray.push({
@@ -1176,7 +1184,7 @@ class PacificPowerScraper {
               // fires nightly and must not read as a failure. Anything that isn't the
               // row-lookup timeout is still surfaced as a genuine problem.
               if (error?.name === "TimeoutError") {
-                console.log(
+                debugLog(
                   `No table row for ${actualDays} days ago; reached the end of this meter's available data. Moving on.`,
                 );
               } else {
@@ -1189,15 +1197,15 @@ class PacificPowerScraper {
             }
 
             if (actualDays > CONFIG.STARTING_DAYS_BACK) {
-              console.log(
+              debugLog(
                 "Monthly Data Top Row Found, getting table top row value",
               );
-              console.log("========================");
-              console.log(monthlyTopText);
+              debugLog("========================");
+              debugLog(monthlyTopText);
             }
 
             if (monthlyTopText.includes("Unavailable")) {
-              console.log(
+              debugLog(
                 "'Unavailable' usage value detected for monthly time range, skipping to next day",
               );
               rowDays += 1;
@@ -1213,7 +1221,7 @@ class PacificPowerScraper {
               monthlyTopText.includes("delivered to you") ||
               monthlyTopText.includes("received from you")
             ) {
-              console.log(
+              debugLog(
                 "'delivered / received' row detected for monthly time range, skipping to next day",
               );
               rowDays += 1;
@@ -1259,7 +1267,7 @@ class PacificPowerScraper {
             }
 
             if (actualDays === CONFIG.MAX_PREV_DAY_COUNT) {
-              console.log(
+              debugLog(
                 `Reached max day count of ${CONFIG.MAX_PREV_DAY_COUNT} days, exiting`,
               );
               this.state.prevDayFlag = true;
@@ -1267,14 +1275,14 @@ class PacificPowerScraper {
             }
 
             if (date && date !== actualDate) {
-              console.log(
+              debugLog(
                 "Now going back 1 more day (actual date), let's see if that syncs us up with date from Pacific Power site",
               );
               actualDays += 1;
               const ACTUAL_DATE_UNIX =
                 DateUtils.getActualDate(actualDays).actualDateUnix;
               if (ACTUAL_DATE_UNIX === END_TIME_SECONDS) {
-                console.log(
+                debugLog(
                   "Synced actual date and date from Pacific Power site, go to equalled if loop",
                 );
                 continue;
